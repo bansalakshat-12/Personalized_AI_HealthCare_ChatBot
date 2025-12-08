@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>LUMA — Healthcare Assistant</title>
+
+  <!-- Fonts (Poppins for headings, Inter for body) -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&family=Poppins:wght@600;700&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" role="application" aria-label="LUMA healthcare assistant">
+
+    <!-- Sidebar -->
+    <aside class="sidebar panel" aria-labelledby="luma-title">
+      <div class="brand">
+        <div class="avatar" aria-hidden="true">L</div>
+        <div class="brand-text">
+          <div id="luma-title" class="brand-title">LUMA</div>
+          <div class="brand-sub">Clinical companion • Patient triage</div>
+        </div>
+      </div>
+
+      <div class="info card">
+        <h4 class="card-title">About LUMA</h4>
+        <p class="muted">LUMA provides symptom guidance, medication info, and links to local resources. Not a replacement for medical advice.</p>
+      </div>
+
+      <div class="card quick">
+        <h4 class="card-title">Quick prompts</h4>
+        <div class="quick-list">
+          <button class="quick-btn" data-prompt="I have a fever and sore throat for 2 days">Fever & sore throat</button>
+          <button class="quick-btn" data-prompt="What are common symptoms of diabetes?">Diabetes symptoms</button>
+          <button class="quick-btn" data-prompt="Find mental health resources near me">Find mental health resources</button>
+        </div>
+      </div>
+
+      <div class="card tips">
+        <h4 class="card-title">Tips</h4>
+        <ul class="muted small-list">
+          <li>State duration & severity.</li>
+          <li>Mention meds & allergies.</li>
+          <li>Upload clear photos of rashes/reports.</li>
+        </ul>
+      </div>
+
+      <div class="disclaimer muted">If this is an emergency, call local emergency services immediately.</div>
+    </aside>
+
+    <!-- Main chat -->
+    <main class="chat panel" aria-live="polite">
+      <header class="chat-header">
+        <div>
+          <div class="luma-name">LUMA <span class="luma-sub">— Healthcare Assistant</span></div>
+          <div class="muted small">Professional & clinical — Informational only</div>
+        </div>
+        <div class="status"><span class="status-dot"></span> Online</div>
+      </header>
+
+      <section id="messages" class="messages" tabindex="0" aria-label="Conversation">
+        <article class="message luma">
+          <div class="meta">LUMA <span class="time">— now</span></div>
+          <div class="body">Hello — I'm LUMA. Describe your symptoms, attach an image, or use the mic to speak. I can provide guidance and resources.</div>
+        </article>
+      </section>
+
+      <form id="composer" class="composer" onsubmit="return false" aria-label="Message composer">
+        <div class="left-controls">
+          <label class="icon" title="Upload image" for="imageInput" id="imageLabel">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 7h3l2-2h6l2 2h3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="13" r="3" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>
+          </label>
+          <input id="imageInput" type="file" accept="image/*" style="display:none" />
+
+          <button id="micBtn" type="button" class="icon" title="Microphone" aria-pressed="false">
+            <svg id="micIcon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 2v11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 7a4 4 0 008 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          </button>
+
+          <div id="preview" class="preview" aria-hidden="false"></div>
+        </div>
+
+        <textarea id="messageInput" class="input" placeholder="Describe symptoms, attach image, or speak..." aria-label="Message"></textarea>
+
+        <div class="right-controls">
+          <button id="sendBtn" class="send" type="button" aria-label="Send message">Send</button>
+        </div>
+      </form>
+    </main>
+  </div>
+
+  <script>
+    /* ===== DOM elements ===== */
+    const messagesEl = document.getElementById('messages');
+    const inputEl = document.getElementById('messageInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const imageInput = document.getElementById('imageInput');
+    const previewEl = document.getElementById('preview');
+    const micBtn = document.getElementById('micBtn');
+
+    /* ===== state ===== */
+    let currentImage = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let recognition = null;
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    const supportsSpeechRecognition = !!SpeechRecognition;
+
+    /* ===== helpers ===== */
+    function appendMessage(role, textHtml) {
+      const node = document.createElement('article');
+      node.className = 'message ' + (role === 'user' ? 'user' : 'luma');
+      node.innerHTML = '<div class="meta">' + (role === 'user' ? 'You' : 'LUMA') + ' <span class="time">— now</span></div>' +
+                       '<div class="body">' + textHtml + '</div>';
+      messagesEl.appendChild(node);
+      node.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      return node;
+    }
+
+    /* ===== image upload ===== */
+    imageInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (!file.type.startsWith('image/')) { alert('Please choose an image file.'); return; }
+      currentImage = file;
+      renderPreview(file);
+    });
+
+    function renderPreview(file) {
+      previewEl.innerHTML = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'thumb';
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(file);
+      img.alt = 'attachment';
+      wrap.appendChild(img);
+      const rm = document.createElement('button');
+      rm.className = 'thumb-remove';
+      rm.type = 'button';
+      rm.innerText = 'Remove';
+      rm.onclick = () => { currentImage = null; previewEl.innerHTML = ''; imageInput.value = ''; };
+      wrap.appendChild(rm);
+      previewEl.appendChild(wrap);
+    }
+
+    /* ===== microphone (SpeechRecognition + fallback) ===== */
+    micBtn.addEventListener('click', () => {
+      if (recognition || (mediaRecorder && mediaRecorder.state === 'recording')) {
+        stopAudioCapture();
+      } else {
+        startAudioCapture();
+      }
+    });
+
+    async function startAudioCapture() {
+      if (supportsSpeechRecognition) {
+        recognition = new SpeechRecognition();
+        recognition.lang = navigator.language || 'en-US';
+        recognition.interimResults = true;
+        recognition.onstart = () => { micBtn.classList.add('active'); micBtn.setAttribute('aria-pressed','true'); inputEl.placeholder='Listening… (click mic to stop)'; };
+        recognition.onerror = (e) => { console.warn('speech error', e); stopAudioCapture(); startMediaFallback(); };
+        recognition.onresult = (ev) => {
+          let interim = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const r = ev.results[i];
+            if (r.isFinal) inputEl.value += r[0].transcript + ' ';
+            else interim += r[0].transcript;
+          }
+          inputEl.placeholder = interim || 'Listening… (click mic to stop)';
+        };
+        recognition.onend = () => stopAudioCapture();
+        recognition.start();
+        return;
+      }
+      // fallback
+      startMediaFallback();
+    }
+
+    async function startMediaFallback() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+        mediaRecorder.ondataavailable = (ev) => audioChunks.push(ev.data);
+        mediaRecorder.onstop = () => {
+          micBtn.classList.remove('active'); micBtn.setAttribute('aria-pressed','false'); inputEl.placeholder='Describe symptoms...';
+          const blob = new Blob(audioChunks, { type: 'audio/webm' });
+          inputEl.value = (inputEl.value ? inputEl.value + ' ' : '') + '[Audio recorded]';
+        };
+        mediaRecorder.start();
+        micBtn.classList.add('active'); micBtn.setAttribute('aria-pressed','true'); inputEl.placeholder='Recording… (click mic to stop)';
+      } catch (err) {
+        console.error(err);
+        alert('Microphone access denied or not available.');
+      }
+    }
+
+    function stopAudioCapture() {
+      if (recognition) { recognition.stop(); recognition = null; micBtn.classList.remove('active'); micBtn.setAttribute('aria-pressed','false'); inputEl.placeholder='Describe symptoms...'; return; }
+      if (mediaRecorder && mediaRecorder.state === 'recording') {
+        mediaRecorder.stop();
+        mediaRecorder.stream && mediaRecorder.stream.getTracks().forEach(t => t.stop && t.stop());
+        mediaRecorder = null;
+      }
+      micBtn.classList.remove('active'); micBtn.setAttribute('aria-pressed','false'); inputEl.placeholder='Describe symptoms...';
+    }
+
+    function hasAudioRecorded() { return audioChunks && audioChunks.length > 0; }
+    function getAudioBlob() { return hasAudioRecorded() ? new Blob(audioChunks, { type: 'audio/webm' }) : null; }
+    function clearAudio() { audioChunks = []; }
+
+    /* ===== send ===== */
+    sendBtn.addEventListener('click', async () => {
+      const text = inputEl.value.trim();
+      if (!text && !currentImage && !hasAudioRecorded()) { inputEl.focus(); return; }
+
+      const htmlUser = (text ? escapeHtml(text) : '') +
+                       (currentImage ? '<div class="attached">📎 image attached</div>' : '') +
+                       (hasAudioRecorded() ? '<div class="attached">🎤 audio attached</div>' : '');
+
+      appendMessage('user', htmlUser);
+
+      // typing placeholder from LUMA
+      const typingNode = appendMessage('luma', '<div class="typing"><span></span><span></span><span></span></div>');
+
+      try {
+        // send to backend as multipart/form-data
+        await sendToBackend({ text, image: currentImage, audio: getAudioBlob() });
+        typingNode.querySelector('.body').innerHTML = 'LUMA: Processing complete. (Replace with backend reply.)';
+      } catch (err) {
+        console.error(err);
+        typingNode.querySelector('.body').innerHTML = 'LUMA: Failed to send message.';
+      } finally {
+        // clear composer
+        inputEl.value = '';
+        previewEl.innerHTML = '';
+        currentImage = null;
+        imageInput.value = '';
+        clearAudio();
+      }
+    });
+
+    async function sendToBackend({ text, image, audio }) {
+      // CHANGE this URL to match your backend endpoint
+      const url = '/api/chat';
+      const form = new FormData();
+      form.append('message', text || '');
+      if (image) form.append('image', image, image.name);
+      if (audio) form.append('audio', audio, 'recording.webm');
+
+      const resp = await fetch(url, { method: 'POST', body: form });
+      if (!resp.ok) throw new Error('Network error: ' + resp.status);
+      const data = await resp.json();
+      // append real reply from server if available
+      appendMessage('luma', escapeHtml(data.reply || 'No reply received.'));
+      return data;
+    }
+
+    /* ===== quick prompts & keyboard ===== */
+    document.querySelectorAll('.quick-btn').forEach(b => b.addEventListener('click', () => {
+      inputEl.value = b.dataset.prompt || b.textContent.trim();
+      inputEl.focus();
+    }));
+
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendBtn.click(); }
+    });
+
+    /* ===== utilities ===== */
+    function escapeHtml(s = '') {
+      return s.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;"}[m]));
+    }
+
+    // keep scroll to bottom on new messages
+    const obs = new MutationObserver(() => messagesEl.lastElementChild && messagesEl.lastElementChild.scrollIntoView({ behavior: 'smooth', block: 'end' }));
+    obs.observe(messagesEl, { childList: true, subtree: true });
+  </script>
+</body>
+</html>
